@@ -46,6 +46,8 @@ tokio-modbus = "*"
 - `"rtu-sync`: Synchronous RTU client
 - `"tcp-sync"`: Synchronous TCP client
 - `"rtu-server"`: (Asynchronous) RTU server
+- `"stream-server"`: Asynchronous MBAP server over byte streams
+- `"rtu-over-stream-server"`: Adds RTU framing to `stream-server`
 - `"tcp-server"`: (Asynchronous) TCP server
 - `"rtu-over-tcp-server"`: (Asynchronous) RTU over TCP server
 
@@ -79,6 +81,16 @@ For a TCP server:
 [dependencies]
 tokio-modbus = { version = "*", default-features = false, features = ["tcp-server"] }
 ```
+
+For a server over Unix domain sockets without the TCP server wrapper:
+
+```toml
+[dependencies]
+tokio-modbus = { version = "*", default-features = false, features = ["stream-server"] }
+```
+
+Use `"rtu-over-stream-server"` instead if you need RTU framing. Both stream
+features enable `"tcp"` for MBAP support but do not enable `"tcp-server"`.
 
 ## Examples
 

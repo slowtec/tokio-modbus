@@ -33,7 +33,7 @@ impl ClientCodec {
     }
 }
 
-#[cfg(feature = "tcp-server")]
+#[cfg(feature = "stream-server")]
 #[derive(Debug, Default)]
 pub(crate) struct ServerCodec {
     pub(crate) decoder: AduDecoder,
@@ -109,7 +109,7 @@ impl Decoder for ClientCodec {
     }
 }
 
-#[cfg(feature = "tcp-server")]
+#[cfg(feature = "stream-server")]
 impl Decoder for ServerCodec {
     type Item = RequestAdu<'static>;
     type Error = Error;
@@ -143,7 +143,7 @@ impl<'a> Encoder<RequestAdu<'a>> for ClientCodec {
     }
 }
 
-#[cfg(feature = "tcp-server")]
+#[cfg(feature = "stream-server")]
 impl Encoder<ResponseAdu> for ServerCodec {
     type Error = Error;
 

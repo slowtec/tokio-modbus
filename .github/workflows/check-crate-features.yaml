@@ -30,6 +30,8 @@ jobs:
           - rtu-sync
           - tcp-sync
           - rtu-server
+          - stream-server
+          - rtu-over-stream-server
           - tcp-server
         include:
           - target: aarch64-apple-darwin

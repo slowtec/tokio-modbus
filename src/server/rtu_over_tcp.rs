@@ -6,24 +6,17 @@
 use std::{future::Future, io, net::SocketAddr};
 
 use async_trait::async_trait;
-use futures_util::{FutureExt as _, SinkExt as _, StreamExt as _};
 use socket2::{Domain, Socket, Type};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
 };
-use tokio_util::{codec::Framed, sync::CancellationToken};
 
-use crate::{
-    codec::rtu::ServerCodec,
-    frame::{
-        ExceptionResponse, OptionalResponsePdu, RequestPdu,
-        rtu::{RequestAdu, ResponseAdu},
-    },
-};
+use crate::frame::rtu::RequestAdu;
 
-use super::{Service, Terminated};
+use super::{Service, Terminated, stream};
 
+#[deprecated(note = "This trait is unused by tokio-modbus")]
 #[async_trait]
 pub trait BindSocket {
     type Error;
@@ -42,8 +35,7 @@ where
     S::Request: From<RequestAdu<'static>> + Send,
     NewService: Fn(SocketAddr) -> io::Result<Option<S>>,
 {
-    let service = new_service(socket_addr)?;
-    Ok(service.map(|service| (service, stream)))
+    stream::accept_stream_connection(stream, socket_addr, new_service)
 }
 
 #[derive(Debug)]
@@ -79,30 +71,9 @@ impl Server {
         F: Future<Output = io::Result<Option<(S, T)>>>,
         OnProcessError: FnOnce(io::Error) + Clone + Send + 'static,
     {
-        let cancel = CancellationToken::new();
-        let _guard = cancel.drop_guard_ref();
-
-        loop {
-            let (stream, socket_addr) = self.listener.accept().await?;
-            log::debug!("Accepted connection from {socket_addr}");
-
-            let Some((service, transport)) = on_connected(stream, socket_addr).await? else {
-                log::debug!("No service for connection from {socket_addr}");
-                continue;
-            };
-            let on_process_error = on_process_error.clone();
-
-            // use RTU codec
-            let framed = Framed::new(transport, ServerCodec::default());
-            let cancel = cancel.clone();
-
-            tokio::spawn(async move {
-                log::debug!("Processing requests from {socket_addr}");
-                if let Some(Err(err)) = cancel.run_until_cancelled(process(framed, service)).await {
-                    on_process_error(err);
-                }
-            });
-        }
+        stream::Server::new(|| self.listener.accept())
+            .serve_rtu(on_connected, on_process_error)
+            .await
     }
 
     /// Start an abortable Modbus RTU over TCP server task.
@@ -124,66 +95,10 @@ impl Server {
         F: Future<Output = io::Result<Option<(S, T)>>>,
         OnProcessError: FnOnce(io::Error) + Clone + Send + 'static,
     {
-        let abort_signal = abort_signal.fuse();
-        tokio::select! {
-            res = self.serve(on_connected, on_process_error) => {
-                res.map(|()| Terminated::Finished)
-            },
-            () = abort_signal => {
-                Ok(Terminated::Aborted)
-            }
-        }
-    }
-}
-
-/// The request-response loop spawned by [`serve_until`] for each client
-async fn process<S, T>(mut framed: Framed<T, ServerCodec>, service: S) -> io::Result<()>
-where
-    S: Service + Send + Sync + 'static,
-    S::Request: From<RequestAdu<'static>> + Send,
-    T: AsyncRead + AsyncWrite + Unpin,
-{
-    loop {
-        let Some(request_adu) = framed.next().await.transpose().inspect_err(|err| {
-            log::debug!("Failed to receive and decode request ADU: {err}");
-        })?
-        else {
-            log::debug!("TCP socket has been closed");
-            break;
-        };
-
-        let RequestAdu {
-            hdr,
-            pdu: RequestPdu(request),
-        } = &request_adu;
-        let hdr = *hdr;
-        let fc = request.function_code();
-        let OptionalResponsePdu(Some(response_pdu)) = service
-            .call(request_adu.into())
+        stream::Server::new(|| self.listener.accept())
+            .serve_rtu_until(on_connected, on_process_error, abort_signal)
             .await
-            .map(Into::into)
-            .map_err(|e| ExceptionResponse {
-                function: fc,
-                exception: e.into(),
-            })
-            .into()
-        else {
-            log::trace!("No response for request {hdr:?} (function = {fc})");
-            continue;
-        };
-
-        framed
-            .send(ResponseAdu {
-                hdr,
-                pdu: response_pdu,
-            })
-            .await
-            .inspect_err(|err| {
-                log::debug!("Failed to send response for request {hdr:?} (function = {fc}): {err}");
-            })?;
     }
-
-    Ok(())
 }
 
 /// Start TCP listener - configure and open TCP socket
@@ -213,78 +128,4 @@ fn configure_tcp(workers: usize, tcp: &Socket) -> io::Result<()> {
 #[allow(unused)]
 fn configure_tcp(_workers: usize, _tcp: &Socket) -> io::Result<()> {
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use crate::{prelude::*, server::Service};
-
-    use std::sync::Arc;
-
-    use futures::future;
-
-    #[tokio::test]
-    async fn delegate_service_through_deref_for_server() {
-        #[derive(Clone)]
-        struct DummyService {
-            response: Response,
-        }
-
-        impl Service for DummyService {
-            type Request = Request<'static>;
-            type Response = Response;
-            type Exception = ExceptionCode;
-            type Future = future::Ready<Result<Self::Response, Self::Exception>>;
-
-            fn call(&self, _: Self::Request) -> Self::Future {
-                future::ready(Ok(self.response.clone()))
-            }
-        }
-
-        let service = Arc::new(DummyService {
-            response: Response::ReadInputRegisters(vec![0x33]),
-        });
-        let svc = |_socket_addr| Ok(Some(Arc::clone(&service)));
-        let on_connected =
-            |stream, socket_addr| async move { accept_tcp_connection(stream, socket_addr, svc) };
-
-        // bind 0 to let the OS pick a random port
-        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let listener = TcpListener::bind(addr).await.unwrap();
-        let server = Server::new(listener);
-
-        // passes type-check is the goal here
-        // added `mem::drop` to satisfy `must_use` compiler warnings
-        std::mem::drop(server.serve(&on_connected, |_err| {}));
-    }
-
-    #[tokio::test]
-    async fn service_wrapper() {
-        #[derive(Clone)]
-        struct DummyService {
-            response: Response,
-        }
-
-        impl Service for DummyService {
-            type Request = Request<'static>;
-            type Response = Response;
-            type Exception = ExceptionCode;
-            type Future = future::Ready<Result<Self::Response, Self::Exception>>;
-
-            fn call(&self, _: Self::Request) -> Self::Future {
-                future::ready(Ok(self.response.clone()))
-            }
-        }
-
-        let service = DummyService {
-            response: Response::ReadInputRegisters(vec![0x33]),
-        };
-
-        let pdu = Request::ReadInputRegisters(0, 1);
-        let rsp_adu = service.call(pdu).await.unwrap();
-
-        assert_eq!(rsp_adu, service.response);
-    }
 }

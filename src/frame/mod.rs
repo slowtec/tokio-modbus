@@ -832,19 +832,11 @@ impl From<ExceptionResponse> for ResponsePdu {
     }
 }
 
-#[cfg(any(
-    feature = "rtu-over-tcp-server",
-    feature = "rtu-server",
-    feature = "tcp-server"
-))]
+#[cfg(any(feature = "rtu-server", feature = "stream-server"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OptionalResponsePdu(pub(crate) Option<ResponsePdu>);
 
-#[cfg(any(
-    feature = "rtu-over-tcp-server",
-    feature = "rtu-server",
-    feature = "tcp-server"
-))]
+#[cfg(any(feature = "rtu-server", feature = "stream-server"))]
 impl From<Result<Option<Response>, ExceptionResponse>> for OptionalResponsePdu {
     fn from(from: Result<Option<Response>, ExceptionResponse>) -> Self {
         match from {

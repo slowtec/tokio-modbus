@@ -5,10 +5,15 @@
 
 ## Unreleased
 
+- Server: Serve MBAP or RTU frames over asynchronous byte streams without the
+  TCP server wrappers, using `stream-server` or `rtu-over-stream-server`.
+
 - Server: Add transport-level slave ID filtering to the RTU server via the
   `Server::with_slave_id()` builder method. Requests addressed to other slave
   IDs are silently ignored, as required by the Modbus RTU specification
   ([#378](https://github.com/slowtec/tokio-modbus/pull/378)).
+- Server: Deprecate the unused `BindSocket` traits in the TCP and RTU-over-TCP
+  modules.
 
 ## v0.17.0 (2025-10-22)
 
