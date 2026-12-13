@@ -24,6 +24,7 @@ use crate::{
 
 use super::{Service, Terminated};
 
+#[deprecated(note = "This trait is unused by tokio-modbus")]
 #[async_trait]
 pub trait BindSocket {
     type Error;
