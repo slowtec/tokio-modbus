@@ -104,7 +104,7 @@ impl FrameDecoder {
     }
 }
 
-#[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+#[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
 #[derive(Debug, Default)]
 pub(crate) struct RequestDecoder {
     frame_decoder: FrameDecoder,
@@ -120,13 +120,13 @@ pub(crate) struct ClientCodec {
     pub(crate) decoder: ResponseDecoder,
 }
 
-#[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+#[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
 #[derive(Debug, Default)]
 pub(crate) struct ServerCodec {
     pub(crate) decoder: RequestDecoder,
 }
 
-#[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+#[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
 fn get_request_pdu_len(adu_buf: &BytesMut) -> io::Result<Option<usize>> {
     if let Some(fn_code) = adu_buf.get(1) {
         let len = match fn_code {
@@ -265,7 +265,7 @@ fn read_crc(read: &mut impl io::Read) -> io::Result<u16> {
     read.read_u16::<LittleEndian>()
 }
 
-#[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+#[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
 impl Decoder for RequestDecoder {
     type Item = (SlaveId, Bytes);
     type Error = io::Error;
@@ -351,7 +351,7 @@ impl Decoder for ClientCodec {
     }
 }
 
-#[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+#[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
 impl Decoder for ServerCodec {
     type Item = RequestAdu<'static>;
     type Error = io::Error;
@@ -395,7 +395,7 @@ impl<'a> Encoder<RequestAdu<'a>> for ClientCodec {
     }
 }
 
-#[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+#[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
 impl Encoder<ResponseAdu> for ServerCodec {
     type Error = io::Error;
 
@@ -432,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+    #[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
     fn test_get_request_pdu_len() {
         let mut buf = BytesMut::new();
 
@@ -656,7 +656,7 @@ mod tests {
         }
 
         #[test]
-        #[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+        #[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
         fn decode_empty_server_message() {
             let mut codec = ServerCodec::default();
             let mut buf = BytesMut::new();
@@ -669,7 +669,7 @@ mod tests {
         }
 
         #[test]
-        #[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+        #[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
         fn decode_single_byte_server_message() {
             let mut codec = ServerCodec::default();
             let mut buf = BytesMut::from(&[0x00][..]);
@@ -682,7 +682,7 @@ mod tests {
         }
 
         #[test]
-        #[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+        #[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
         fn decode_partly_received_server_message_0x16() {
             let mut codec = ServerCodec::default();
             let mut buf = BytesMut::from(
@@ -700,7 +700,7 @@ mod tests {
         }
 
         #[test]
-        #[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+        #[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
         fn decode_partly_received_server_message_0x0f() {
             let mut codec = ServerCodec::default();
             let mut buf = BytesMut::from(
@@ -718,7 +718,7 @@ mod tests {
         }
 
         #[test]
-        #[cfg(any(feature = "rtu-over-tcp-server", feature = "rtu-server"))]
+        #[cfg(any(feature = "rtu-over-stream-server", feature = "rtu-server"))]
         fn decode_partly_received_server_message_0x10() {
             let mut codec = ServerCodec::default();
             let mut buf = BytesMut::from(
