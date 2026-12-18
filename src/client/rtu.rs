@@ -22,7 +22,5 @@ where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let client = crate::service::rtu::Client::new(transport, slave);
-    Context {
-        client: Box::new(client),
-    }
+    Context::new(Box::new(client))
 }
