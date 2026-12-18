@@ -9,6 +9,11 @@
   `Server::with_slave_id()` builder method. Requests addressed to other slave
   IDs are silently ignored, as required by the Modbus RTU specification
   ([#378](https://github.com/slowtec/tokio-modbus/pull/378)).
+- Client: Add `Context::set_timeout()`, `Context::reset_timeout()` and
+  `Context::timeout()` to the asynchronous client, like the synchronous client
+  already has. A request that does not complete in time fails with
+  `std::io::ErrorKind::TimedOut`
+  ([#113](https://github.com/slowtec/tokio-modbus/issues/113)).
 
 ## v0.17.0 (2025-10-22)
 

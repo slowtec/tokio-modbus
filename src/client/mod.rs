@@ -3,7 +3,7 @@
 
 //! Modbus clients
 
-use std::{borrow::Cow, io};
+use std::{borrow::Cow, io, time::Duration};
 
 use async_trait::async_trait;
 
@@ -114,14 +114,59 @@ pub trait Writer: Client {
 #[allow(missing_debug_implementations)]
 pub struct Context {
     client: Box<dyn Client>,
+    timeout: Option<Duration>,
+}
+
+impl Context {
+    fn new(client: Box<dyn Client>) -> Self {
+        Self {
+            client,
+            timeout: None,
+        }
+    }
+
+    /// Returns the current timeout.
+    #[must_use]
+    pub const fn timeout(&self) -> Option<Duration> {
+        self.timeout
+    }
+
+    /// Sets a timeout duration for all subsequent operations.
+    ///
+    /// The timeout is disabled by passing `None`, which is the default.
+    ///
+    /// A request that does not complete in time fails with a transport
+    /// error of kind [`io::ErrorKind::TimedOut`].
+    ///
+    /// The response to such a request may still arrive later:
+    ///
+    /// - On TCP it is recognized by its transaction id and not taken as the
+    ///   response to another request.
+    /// - On RTU there is no transaction id, so it may be taken as the
+    ///   response to the next request. Choose a timeout that is longer than
+    ///   the slowest response of the devices on the line.
+    ///
+    /// # Panics
+    ///
+    /// With a timeout, requests panic if they are not made within a Tokio
+    /// runtime that has its time driver enabled.
+    pub fn set_timeout(&mut self, duration: impl Into<Option<Duration>>) {
+        self.timeout = duration.into();
+    }
+
+    /// Disables the timeout for all subsequent operations.
+    pub fn reset_timeout(&mut self) {
+        self.timeout = None;
+    }
 }
 
 impl From<Box<dyn Client>> for Context {
     fn from(client: Box<dyn Client>) -> Self {
-        Self { client }
+        Self::new(client)
     }
 }
 
+/// The timeout of the context does not apply to the returned client.
 impl From<Context> for Box<dyn Client> {
     fn from(val: Context) -> Self {
         val.client
@@ -131,7 +176,12 @@ impl From<Context> for Box<dyn Client> {
 #[async_trait]
 impl Client for Context {
     async fn call(&mut self, request: Request<'_>) -> Result<Response> {
-        self.client.call(request).await
+        let Some(duration) = self.timeout else {
+            return self.client.call(request).await;
+        };
+        tokio::time::timeout(duration, self.client.call(request))
+            .await
+            .unwrap_or_else(|elapsed| Err(io::Error::new(io::ErrorKind::TimedOut, elapsed).into()))
     }
 
     async fn disconnect(&mut self) -> io::Result<()> {
@@ -148,8 +198,7 @@ impl SlaveContext for Context {
 #[async_trait]
 impl Reader for Context {
     async fn read_coils<'a>(&'a mut self, addr: Address, cnt: Quantity) -> Result<Vec<Coil>> {
-        self.client
-            .call(Request::ReadCoils(addr, cnt))
+        self.call(Request::ReadCoils(addr, cnt))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -168,8 +217,7 @@ impl Reader for Context {
         addr: Address,
         cnt: Quantity,
     ) -> Result<Vec<Coil>> {
-        self.client
-            .call(Request::ReadDiscreteInputs(addr, cnt))
+        self.call(Request::ReadDiscreteInputs(addr, cnt))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -188,8 +236,7 @@ impl Reader for Context {
         addr: Address,
         cnt: Quantity,
     ) -> Result<Vec<Word>> {
-        self.client
-            .call(Request::ReadInputRegisters(addr, cnt))
+        self.call(Request::ReadInputRegisters(addr, cnt))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -207,8 +254,7 @@ impl Reader for Context {
         addr: Address,
         cnt: Quantity,
     ) -> Result<Vec<Word>> {
-        self.client
-            .call(Request::ReadHoldingRegisters(addr, cnt))
+        self.call(Request::ReadHoldingRegisters(addr, cnt))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -228,31 +274,29 @@ impl Reader for Context {
         write_addr: Address,
         write_data: &[Word],
     ) -> Result<Vec<Word>> {
-        self.client
-            .call(Request::ReadWriteMultipleRegisters(
-                read_addr,
-                read_count,
-                write_addr,
-                Cow::Borrowed(write_data),
-            ))
-            .await
-            .map(|result| {
-                result.map(|response| match response {
-                    Response::ReadWriteMultipleRegisters(words) => {
-                        debug_assert_eq!(words.len(), read_count.into());
-                        words
-                    }
-                    _ => unreachable!("call() should reject mismatching responses"),
-                })
+        self.call(Request::ReadWriteMultipleRegisters(
+            read_addr,
+            read_count,
+            write_addr,
+            Cow::Borrowed(write_data),
+        ))
+        .await
+        .map(|result| {
+            result.map(|response| match response {
+                Response::ReadWriteMultipleRegisters(words) => {
+                    debug_assert_eq!(words.len(), read_count.into());
+                    words
+                }
+                _ => unreachable!("call() should reject mismatching responses"),
             })
+        })
     }
 
     async fn read_file_record(
         &mut self,
         sub_requests: &[ReadFileRecordSubRequest],
     ) -> Result<Vec<ReadFileRecordSubResponse>> {
-        self.client
-            .call(Request::ReadFileRecord(Cow::Borrowed(sub_requests)))
+        self.call(Request::ReadFileRecord(Cow::Borrowed(sub_requests)))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -263,15 +307,12 @@ impl Reader for Context {
     }
 
     async fn read_fifo_queue(&mut self, addr: Address) -> Result<Vec<Word>> {
-        self.client
-            .call(Request::ReadFifoQueue(addr))
-            .await
-            .map(|result| {
-                result.map(|response| match response {
-                    Response::ReadFifoQueue(data) => data,
-                    _ => unreachable!("call() should reject mismatching responses"),
-                })
+        self.call(Request::ReadFifoQueue(addr)).await.map(|result| {
+            result.map(|response| match response {
+                Response::ReadFifoQueue(data) => data,
+                _ => unreachable!("call() should reject mismatching responses"),
             })
+        })
     }
 
     async fn read_device_identification(
@@ -279,8 +320,7 @@ impl Reader for Context {
         read_code: ReadCode,
         object_id: ObjectId,
     ) -> Result<ReadDeviceIdentificationResponse> {
-        self.client
-            .call(Request::ReadDeviceIdentification(read_code, object_id))
+        self.call(Request::ReadDeviceIdentification(read_code, object_id))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -294,8 +334,7 @@ impl Reader for Context {
 #[async_trait]
 impl Writer for Context {
     async fn write_single_coil<'a>(&'a mut self, addr: Address, coil: Coil) -> Result<()> {
-        self.client
-            .call(Request::WriteSingleCoil(addr, coil))
+        self.call(Request::WriteSingleCoil(addr, coil))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -310,8 +349,7 @@ impl Writer for Context {
 
     async fn write_multiple_coils<'a>(&'a mut self, addr: Address, coils: &[Coil]) -> Result<()> {
         let cnt = coils.len();
-        self.client
-            .call(Request::WriteMultipleCoils(addr, Cow::Borrowed(coils)))
+        self.call(Request::WriteMultipleCoils(addr, Cow::Borrowed(coils)))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -325,8 +363,7 @@ impl Writer for Context {
     }
 
     async fn write_single_register<'a>(&'a mut self, addr: Address, word: Word) -> Result<()> {
-        self.client
-            .call(Request::WriteSingleRegister(addr, word))
+        self.call(Request::WriteSingleRegister(addr, word))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -345,8 +382,7 @@ impl Writer for Context {
         data: &[Word],
     ) -> Result<()> {
         let cnt = data.len();
-        self.client
-            .call(Request::WriteMultipleRegisters(addr, Cow::Borrowed(data)))
+        self.call(Request::WriteMultipleRegisters(addr, Cow::Borrowed(data)))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -365,8 +401,7 @@ impl Writer for Context {
         and_mask: Word,
         or_mask: Word,
     ) -> Result<()> {
-        self.client
-            .call(Request::MaskWriteRegister(addr, and_mask, or_mask))
+        self.call(Request::MaskWriteRegister(addr, and_mask, or_mask))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -384,8 +419,7 @@ impl Writer for Context {
         &mut self,
         sub_requests: &[WriteFileRecordSubRequest],
     ) -> Result<Vec<WriteFileRecordSubRequest>> {
-        self.client
-            .call(Request::WriteFileRecord(Cow::Borrowed(sub_requests)))
+        self.call(Request::WriteFileRecord(Cow::Borrowed(sub_requests)))
             .await
             .map(|result| {
                 result.map(|response| match response {
@@ -457,7 +491,7 @@ mod tests {
         for num_coils in 1..8 {
             let mut client = Box::<ClientMock>::default();
             client.set_next_response(Ok(Ok(Response::ReadCoils(response_coils.to_vec()))));
-            let mut context = Context { client };
+            let mut context = Context::new(client);
             context.set_slave(Slave(1));
             let coils = futures::executor::block_on(context.read_coils(1, num_coils))
                 .unwrap()
@@ -476,12 +510,75 @@ mod tests {
             client.set_next_response(Ok(Ok(Response::ReadDiscreteInputs(
                 response_inputs.to_vec(),
             ))));
-            let mut context = Context { client };
+            let mut context = Context::new(client);
             context.set_slave(Slave(1));
             let inputs = futures::executor::block_on(context.read_discrete_inputs(1, num_inputs))
                 .unwrap()
                 .unwrap();
             assert_eq!(&response_inputs[0..num_inputs as usize], &inputs[..]);
         }
+    }
+
+    /// Never responds to the first request.
+    #[derive(Debug, Default)]
+    struct UnresponsiveOnceClientMock {
+        calls: usize,
+    }
+
+    #[async_trait]
+    impl Client for UnresponsiveOnceClientMock {
+        async fn call(&mut self, _request: Request<'_>) -> Result<Response> {
+            self.calls += 1;
+            if self.calls == 1 {
+                std::future::pending::<()>().await;
+            }
+            Ok(Ok(Response::ReadHoldingRegisters(vec![0x2222])))
+        }
+
+        async fn disconnect(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SlaveContext for UnresponsiveOnceClientMock {
+        fn set_slave(&mut self, _slave: Slave) {}
+    }
+
+    #[tokio::test]
+    async fn request_timeout() {
+        let mut context = Context::new(Box::<UnresponsiveOnceClientMock>::default());
+        assert_eq!(context.timeout(), None);
+        context.set_timeout(Duration::from_millis(10));
+        assert_eq!(context.timeout(), Some(Duration::from_millis(10)));
+
+        // An outer limit, so that the test fails if the timeout does not work.
+        let timed_out =
+            tokio::time::timeout(Duration::from_secs(5), context.read_holding_registers(0, 1))
+                .await
+                .unwrap();
+        assert!(
+            matches!(timed_out, Err(Error::Transport(err)) if err.kind() == io::ErrorKind::TimedOut)
+        );
+
+        // The context is still usable.
+        let words = context.read_holding_registers(0, 1).await.unwrap().unwrap();
+        assert_eq!(words, [0x2222]);
+
+        context.reset_timeout();
+        assert_eq!(context.timeout(), None);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_applies_to_writes() {
+        let mut context = Context::new(Box::<UnresponsiveOnceClientMock>::default());
+        context.set_timeout(Duration::from_millis(10));
+
+        let timed_out =
+            tokio::time::timeout(Duration::from_secs(5), context.write_single_register(0, 1))
+                .await
+                .unwrap();
+        assert!(
+            matches!(timed_out, Err(Error::Transport(err)) if err.kind() == io::ErrorKind::TimedOut)
+        );
     }
 }

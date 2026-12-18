@@ -44,7 +44,5 @@ where
     T: AsyncRead + AsyncWrite + Send + Unpin + fmt::Debug + 'static,
 {
     let client = crate::service::tcp::Client::new(transport, slave);
-    Context {
-        client: Box::new(client),
-    }
+    Context::new(Box::new(client))
 }
