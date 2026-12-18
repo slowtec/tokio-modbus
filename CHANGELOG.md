@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- Client: Before sending a request, the RTU client discards input that has
+  already been received, e.g. a response that arrived after the caller gave up
+  waiting for it, and what is left of a request that was not sent completely.
 - Breaking change (behavior): The TCP client discards responses that carry the
   transaction id of an earlier request on the same connection and keeps waiting
   for the actual response. Such responses arrive after the caller gave up
