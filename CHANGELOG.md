@@ -5,6 +5,23 @@
 
 ## Unreleased
 
+- Breaking change (behavior): The RTU client discards responses from another
+  slave than the addressed one and keeps waiting for the actual response.
+  Previously the request failed with `ProtocolError::HeaderMismatch`, which the
+  RTU client does not report anymore. If such a response is all that arrives,
+  the request does not complete unless the caller limits the time.
+- Client: Before sending a request, the RTU client discards input that has
+  already been received, e.g. a response that arrived after the caller gave up
+  waiting for it, and what is left of a request that was not sent completely.
+- Breaking change (behavior): The TCP client discards responses that carry the
+  transaction id of an earlier request on the same connection and keeps waiting
+  for the actual response. Such responses arrive after the caller gave up
+  waiting for them or when a server sends a response twice. Previously the next
+  request failed with a header mismatch. A request to a server that only ever
+  sends such responses does not complete unless the caller limits the time
+  ([#324](https://github.com/slowtec/tokio-modbus/issues/324)).
+- Client: The TCP client recovers from a response that could not be decoded.
+  Previously the next requests on the connection failed as well.
 - Server: Add transport-level slave ID filtering to the RTU server via the
   `Server::with_slave_id()` builder method. Requests addressed to other slave
   IDs are silently ignored, as required by the Modbus RTU specification
