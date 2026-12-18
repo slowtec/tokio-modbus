@@ -5,6 +5,11 @@
 
 ## Unreleased
 
+- Breaking change (behavior): The RTU client discards responses from another
+  slave than the addressed one and keeps waiting for the actual response.
+  Previously the request failed with `ProtocolError::HeaderMismatch`, which the
+  RTU client does not report anymore. If such a response is all that arrives,
+  the request does not complete unless the caller limits the time.
 - Client: Before sending a request, the RTU client discards input that has
   already been received, e.g. a response that arrived after the caller gave up
   waiting for it, and what is left of a request that was not sent completely.

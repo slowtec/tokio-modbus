@@ -108,20 +108,28 @@ where
         framed.write_buffer_mut().clear();
         framed.send(req_adu).await?;
 
-        let res_adu = framed
-            .next()
-            .await
-            .unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::BrokenPipe)))?;
-        let ResponseAdu {
-            hdr: res_hdr,
-            pdu: res_pdu,
-        } = res_adu;
-        let ResponsePdu(result) = res_pdu;
-
-        // Match headers of request and response.
-        if let Err(message) = verify_response_header(&req_hdr, &res_hdr) {
-            return Err(ProtocolError::HeaderMismatch { message, result }.into());
-        }
+        let result = loop {
+            let res_adu = framed
+                .next()
+                .await
+                .unwrap_or_else(|| Err(io::Error::from(io::ErrorKind::BrokenPipe)))?;
+            let ResponseAdu {
+                hdr: res_hdr,
+                pdu: res_pdu,
+            } = res_adu;
+            // Only the addressed slave responds to a request. A frame from
+            // another slave is a late response to an earlier request.
+            //
+            // If the addressed slave never responds, this call does not
+            // complete, as with a slave that does not respond at all. It
+            // is up to the caller to limit the time.
+            if let Err(message) = verify_response_header(&req_hdr, &res_hdr) {
+                log::warn!("Discarding response from another slave: {message}");
+                continue;
+            }
+            let ResponsePdu(result) = res_pdu;
+            break result;
+        };
 
         // Match function codes of request and response.
         let rsp_function_code = match &result {
@@ -480,6 +488,39 @@ mod tests {
 
         assert_eq!(
             response.unwrap().unwrap(),
+            crate::Response::ReadHoldingRegisters(vec![0x2222])
+        );
+    }
+
+    #[tokio::test]
+    async fn discard_response_from_another_slave() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (transport, mut server) = tokio::io::duplex(256);
+        let mut client = crate::service::rtu::Client::new(transport, crate::Slave(1));
+
+        let serve = async {
+            read_request(&mut server).await;
+            // Slave 2 responds late to an earlier request, then slave 1 responds.
+            server
+                .write_all(&read_holding_registers_response(2, 0x1111))
+                .await
+                .unwrap();
+            server
+                .write_all(&read_holding_registers_response(1, 0x2222))
+                .await
+                .unwrap();
+        };
+        let (response, ()) = tokio::join!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                client.call(crate::Request::ReadHoldingRegisters(7, 1)),
+            ),
+            serve
+        );
+
+        assert_eq!(
+            response.unwrap().unwrap().unwrap(),
             crate::Response::ReadHoldingRegisters(vec![0x2222])
         );
     }
