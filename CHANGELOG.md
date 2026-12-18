@@ -5,6 +5,15 @@
 
 ## Unreleased
 
+- Breaking change (behavior): The TCP client discards responses that carry the
+  transaction id of an earlier request on the same connection and keeps waiting
+  for the actual response. Such responses arrive after the caller gave up
+  waiting for them or when a server sends a response twice. Previously the next
+  request failed with a header mismatch. A request to a server that only ever
+  sends such responses does not complete unless the caller limits the time
+  ([#324](https://github.com/slowtec/tokio-modbus/issues/324)).
+- Client: The TCP client recovers from a response that could not be decoded.
+  Previously the next requests on the connection failed as well.
 - Server: Add transport-level slave ID filtering to the RTU server via the
   `Server::with_slave_id()` builder method. Requests addressed to other slave
   IDs are silently ignored, as required by the Modbus RTU specification
