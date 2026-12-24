@@ -9,6 +9,8 @@
   `Server::with_slave_id()` builder method. Requests addressed to other slave
   IDs are silently ignored, as required by the Modbus RTU specification
   ([#378](https://github.com/slowtec/tokio-modbus/pull/378)).
+- Fix: Calculate the correct PDU size for `ReportServerId` responses. The length
+  field in the header of Modbus TCP responses was too small by one.
 
 ## v0.17.0 (2025-10-22)
 
