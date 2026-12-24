@@ -9,6 +9,8 @@
   `Server::with_slave_id()` builder method. Requests addressed to other slave
   IDs are silently ignored, as required by the Modbus RTU specification
   ([#378](https://github.com/slowtec/tokio-modbus/pull/378)).
+- Fix: Reject `WriteMultipleCoils` requests with fewer data bytes than needed
+  for the requested quantity instead of panicking.
 
 ## v0.17.0 (2025-10-22)
 

@@ -291,6 +291,9 @@ fn decode_request_pdu_bytes(bytes: &Bytes) -> io::Result<Request<'static>> {
             if bytes.len() < 6 + byte_count {
                 return Err(io::Error::new(ErrorKind::InvalidData, "too short"));
             }
+            if byte_count < usize::from(quantity.div_ceil(8)) {
+                return Err(io::Error::new(ErrorKind::InvalidData, "invalid quantity"));
+            }
             rdr.consume(byte_count);
             let packed_coils = &bytes[6..6 + byte_count];
             WriteMultipleCoils(address, decode_packed_coils(packed_coils, quantity).into())
@@ -1359,6 +1362,18 @@ mod tests {
                 req,
                 Request::WriteMultipleCoils(0x3311, Cow::Borrowed(&[true, false, true, true]))
             );
+        }
+
+        #[test]
+        fn write_multiple_coils_with_too_few_bytes() {
+            // 9 coils need 2 bytes, but only 1 byte is sent.
+            let bytes = Bytes::from(vec![0x0F, 0x33, 0x11, 0x00, 0x09, 0x01, 0xFF]);
+            let err = Request::try_from(bytes).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidData);
+
+            let bytes = Bytes::from(vec![0x0F, 0x33, 0x11, 0xFF, 0xFF, 0x00]);
+            let err = Request::try_from(bytes).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidData);
         }
 
         #[test]
