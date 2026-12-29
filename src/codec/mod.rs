@@ -862,7 +862,7 @@ fn response_pdu_size(response: &Response) -> io::Result<usize> {
         ReadInputRegisters(data)
         | ReadHoldingRegisters(data)
         | ReadWriteMultipleRegisters(data) => 2 + data.len() * 2,
-        ReportServerId(_, _, data) => 3 + data.len(),
+        ReportServerId(_, _, data) => 4 + data.len(),
         MaskWriteRegister(_, _, _) => 7,
         ReadFileRecord(sub_responses) => {
             2 + sub_responses
@@ -1635,6 +1635,20 @@ mod tests {
             assert_eq!(bytes[3], 0xFF);
             assert_eq!(bytes[4], 0x10);
             assert_eq!(bytes[5], 0x20);
+        }
+
+        #[test]
+        #[cfg(feature = "server")]
+        fn report_server_id_pdu_size() {
+            let response = Response::ReportServerId(0x42, true, vec![0x10, 0x20]);
+            let bytes = encode_response_pdu_to_bytes(&response);
+            assert_eq!(response_pdu_size(&response).unwrap(), bytes.len());
+
+            let max_data_len = MAX_PDU_SIZE - 4;
+            let response = Response::ReportServerId(0x42, true, vec![0; max_data_len]);
+            assert_eq!(response_pdu_size(&response).unwrap(), MAX_PDU_SIZE);
+            let response = Response::ReportServerId(0x42, true, vec![0; max_data_len + 1]);
+            assert!(response_pdu_size(&response).is_err());
         }
 
         #[test]

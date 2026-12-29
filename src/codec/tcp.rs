@@ -302,4 +302,24 @@ mod tests {
             assert!(codec.encode(adu, &mut buf).is_ok());
         }
     }
+
+    #[test]
+    #[cfg(feature = "tcp-server")]
+    fn report_server_id_response_round_trip() {
+        let hdr = Header {
+            transaction_id: 1,
+            unit_id: 2,
+        };
+        let response = Response::ReportServerId(0x42, true, vec![0x10, 0x20]);
+        let adu = ResponseAdu {
+            hdr,
+            pdu: response.clone().into(),
+        };
+        let mut buf = BytesMut::new();
+        ServerCodec::default().encode(adu, &mut buf).unwrap();
+
+        let adu = ClientCodec::new().decode(&mut buf).unwrap().unwrap();
+        assert_eq!(adu.pdu, ResponsePdu(Ok(response)));
+        assert!(buf.is_empty());
+    }
 }
