@@ -69,9 +69,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let certs = load_certs(cert_path)?;
     let key = load_keys(key_path, None)?;
 
-    let config = tokio_rustls::rustls::ClientConfig::builder()
-        .with_root_certificates(root_cert_store)
-        .with_client_auth_cert(certs, key)?;
+    let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(root_cert_store)
+    .with_client_auth_cert(certs, key)?;
     let connector = TlsConnector::from(Arc::new(config));
 
     let stream = TcpStream::connect(&socket_addr).await?;
