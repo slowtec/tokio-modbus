@@ -174,10 +174,14 @@ async fn server_context(socket_addr: SocketAddr) -> anyhow::Result<()> {
         let key_path = Path::new("./pki/server.key");
         let certs = load_certs(cert_path).map_err(|err| io::Error::other(err.to_string()))?;
         let key = load_keys(key_path, None).map_err(|err| io::Error::other(err.to_string()))?;
-        let config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
         let acceptor = TlsAcceptor::from(Arc::new(config));
 
         let service = ExampleService::new();
@@ -216,11 +220,15 @@ async fn client_context(socket_addr: SocketAddr) {
             let certs = load_certs(cert_path).unwrap();
             let key = load_keys(key_path, None).unwrap();
 
-            let config = rustls::ClientConfig::builder()
-                .with_root_certificates(root_cert_store)
-                .with_client_auth_cert(certs, key)
-                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
-                .unwrap();
+            let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(root_cert_store)
+            .with_client_auth_cert(certs, key)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
+            .unwrap();
             let connector = TlsConnector::from(Arc::new(config));
 
             let stream = TcpStream::connect(&socket_addr).await.unwrap();
