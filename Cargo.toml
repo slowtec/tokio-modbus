@@ -55,7 +55,7 @@ rustls-pki-types = { version = "1.14.0", features = ["std"] }
 
 [features]
 default = ["rtu", "tcp"]
-rtu = ["dep:futures-core", "futures-util/sink", "dep:smallvec", "dep:tokio-util"]
+rtu = ["dep:futures-core", "futures-util/sink", "dep:smallvec", "tokio/rt", "dep:tokio-util"]
 tcp = ["dep:futures-core", "futures-util/sink", "tokio/net", "dep:tokio-util"]
 rtu-sync = ["rtu", "sync", "dep:tokio-serial"]
 tcp-sync = ["tcp", "sync"]

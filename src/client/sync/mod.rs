@@ -267,3 +267,85 @@ impl Writer for Context {
         )
     }
 }
+
+#[cfg(all(test, unix, feature = "rtu", feature = "tcp"))]
+mod tests {
+    use std::{
+        io::{Read as _, Write as _},
+        os::unix::net::UnixStream,
+        time::Duration,
+    };
+
+    use super::*;
+
+    /// An RTU frame with a "read holding registers" response for one register.
+    fn read_holding_registers_response(slave_id: u8, word: u16) -> Vec<u8> {
+        let mut frame = vec![slave_id, 0x03, 0x02];
+        frame.extend_from_slice(&word.to_be_bytes());
+        let mut crc: u16 = 0xFFFF;
+        for byte in &frame {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 0 {
+                    crc >> 1
+                } else {
+                    (crc >> 1) ^ 0xA001
+                };
+            }
+        }
+        frame.extend_from_slice(&crc.to_le_bytes());
+        frame
+    }
+
+    fn read_request(server: &mut UnixStream) {
+        // Slave id + function code + address + quantity + CRC
+        let mut request = [0; 8];
+        server.read_exact(&mut request).unwrap();
+    }
+
+    /// Between two calls nothing drives the runtime of the synchronous
+    /// client, so it does not notice by itself that input has arrived.
+    #[test]
+    fn rtu_discards_response_that_arrived_between_two_calls() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (transport, mut server) = UnixStream::pair().unwrap();
+        transport.set_nonblocking(true).unwrap();
+        let transport = {
+            let _guard = runtime.enter();
+            tokio::net::UnixStream::from_std(transport).unwrap()
+        };
+        let mut context = Context {
+            runtime,
+            async_ctx: crate::client::rtu::attach_slave(transport, Slave(1)),
+            timeout: Some(Duration::from_millis(50)),
+        };
+
+        // The slave does not respond to the first request in time ...
+        let timed_out = context.read_holding_registers(0, 1);
+        assert!(
+            matches!(timed_out, Err(crate::Error::Transport(err)) if err.kind() == io::ErrorKind::TimedOut)
+        );
+        read_request(&mut server);
+        // ... but before the next request is sent.
+        server
+            .write_all(&read_holding_registers_response(1, 0x1111))
+            .unwrap();
+
+        let server = std::thread::spawn(move || {
+            read_request(&mut server);
+            server
+                .write_all(&read_holding_registers_response(1, 0x2222))
+                .unwrap();
+            server
+        });
+        context.set_timeout(Duration::from_secs(5));
+        let words = context.read_holding_registers(7, 1).unwrap().unwrap();
+        drop(server.join().unwrap());
+
+        assert_eq!(words, [0x2222]);
+    }
+}
