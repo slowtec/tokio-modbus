@@ -158,16 +158,21 @@ where
         } = &request_adu;
         let hdr = *hdr;
         let fc = request.function_code();
-        let OptionalResponsePdu(Some(response_pdu)) = service
-            .call(request_adu.into())
-            .await
-            .map(Into::into)
-            .map_err(|e| ExceptionResponse {
+        let response = match super::validate_read_quantity(request) {
+            Ok(()) => service
+                .call(request_adu.into())
+                .await
+                .map(Into::into)
+                .map_err(|e| ExceptionResponse {
+                    function: fc,
+                    exception: e.into(),
+                }),
+            Err(exception) => Err(ExceptionResponse {
                 function: fc,
-                exception: e.into(),
-            })
-            .into()
-        else {
+                exception,
+            }),
+        };
+        let OptionalResponsePdu(Some(response_pdu)) = response.into() else {
             log::trace!("No response for request {hdr:?} (function = {fc})");
             continue;
         };
