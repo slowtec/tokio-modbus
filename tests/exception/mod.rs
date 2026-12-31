@@ -100,11 +100,13 @@ pub async fn check_client_context(mut ctx: Context) {
         .expect("communication failed");
     assert!(matches!(response, Err(ExceptionCode::ServerDeviceFailure)));
 
+    // A read quantity of 0 is outside the valid range, so the server
+    // rejects it with IllegalDataValue before calling the service.
     let response = ctx
         .read_write_multiple_registers(0x00, 0, 0, &[42])
         .await
         .expect("communication failed");
-    assert!(matches!(response, Err(ExceptionCode::IllegalFunction)));
+    assert!(matches!(response, Err(ExceptionCode::IllegalDataValue)));
 
     // TODO: This codes hangs if used with `rtu-over-tcp-server`, need to check why
     // let response = ctx
